@@ -102,6 +102,35 @@ public class SarcTests
     }
 
     [Fact]
+    public void ANamelessEntryStaysNameless()
+    {
+        SarcFile sarc = new();
+        sarc.Entries.Add(new SarcEntry("0x12345678", [1, 2]) { Nameless = true });
+        sarc.Entries.Add(new SarcEntry("a.bin", [3]));
+        byte[] first = sarc.Write();
+
+        SarcFile back = SarcFile.FromBinary(first);
+        SarcEntry nameless = back["0x12345678"]!;
+
+        Assert.True(nameless.Nameless);
+        Assert.False(back["a.bin"]!.Nameless);
+        Assert.Equal(-1, first.AsSpan().IndexOf("0x12345678"u8));
+        Assert.True(SarcFile.TryFind(first, "a.bin", out _));
+
+        back.Set("0x12345678", [9]);
+        SarcFile again = SarcFile.FromBinary(back.Write());
+        Assert.True(again["0x12345678"]!.Nameless);
+        Assert.Equal(first, SarcFile.FromBinary(first).Write());
+    }
+
+    [Fact]
+    public void NonAsciiNamesHashTheirUtf8Bytes()
+    {
+        Assert.Equal(0xC3u * 0x65 + 0xA9, SarcFile.Hash("é"));
+        Assert.Equal('a' * 0x65u + 'b', SarcFile.Hash("ab"));
+    }
+
+    [Fact]
     public void SetReplacesAndRemoveDrops()
     {
         SarcFile sarc = new();

@@ -4,7 +4,10 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace SarcSharp;
 
-public sealed record SarcEntry(string Name, byte[] Data, int Alignment = SarcFile.DefaultAlignment);
+public sealed record SarcEntry(string Name, byte[] Data, int Alignment = SarcFile.DefaultAlignment)
+{
+    public bool Nameless { get; init; }
+}
 
 public sealed class SarcFile
 {
@@ -53,7 +56,7 @@ public sealed class SarcFile
 
         if (at >= 0)
         {
-            Entries[at] = new SarcEntry(name, data, Math.Max(alignment, Entries[at].Alignment));
+            Entries[at] = new SarcEntry(name, data, Math.Max(alignment, Entries[at].Alignment)) { Nameless = Entries[at].Nameless };
             return;
         }
 
@@ -156,11 +159,12 @@ public sealed class SarcFile
             if (start < 0 || end > data.Length || end < start)
                 throw new InvalidDataException($"SARC entry {i} runs outside the archive.");
 
-            string name = (attributes >> 24) != 0
+            bool named = (attributes >> 24) != 0;
+            string name = named
                 ? r.StringAt(names + (int)(attributes & 0xFFFFFF) * 4)
                 : $"0x{r.U32(node):X8}";
 
-            archive.Entries.Add(new SarcEntry(name, data[start..end].ToArray(), ObservedAlignment(start)));
+            archive.Entries.Add(new SarcEntry(name, data[start..end].ToArray(), ObservedAlignment(start)) { Nameless = !named });
         }
 
         return archive;
@@ -230,7 +234,7 @@ public sealed class SarcFile
     public byte[] Write()
     {
         List<SarcEntry> sorted = [.. Entries
-            .OrderBy(e => Hash(e.Name, HashKey))
+            .OrderBy(EntryHash)
             .ThenBy(e => e.Name, StringComparer.Ordinal)];
 
         int sfat = SarcHeaderSize;
@@ -243,7 +247,7 @@ public sealed class SarcFile
         foreach (SarcEntry entry in sorted)
         {
             nameOffsets.Add(nameLength);
-            nameLength = Align(nameLength + Encoding.UTF8.GetByteCount(entry.Name) + 1, 4);
+            if (!entry.Nameless) nameLength = Align(nameLength + Encoding.UTF8.GetByteCount(entry.Name) + 1, 4);
         }
 
         int dataStart = Align(names + nameLength, sorted.Count > 0 ? Math.Max(sorted[0].Alignment, MinimumAlignment) : MinimumAlignment);
@@ -276,8 +280,8 @@ public sealed class SarcFile
         for (int i = 0; i < sorted.Count; i++)
         {
             int node = nodes + i * NodeSize;
-            w.U32(node + 0x00, Hash(sorted[i].Name, HashKey));
-            w.U32(node + 0x04, 0x01000000u | (uint)(nameOffsets[i] / 4));
+            w.U32(node + 0x00, EntryHash(sorted[i]));
+            w.U32(node + 0x04, sorted[i].Nameless ? 0 : 0x01000000u | (uint)(nameOffsets[i] / 4));
             w.U32(node + 0x08, (uint)(spans[i].Start - dataStart));
             w.U32(node + 0x0C, (uint)(spans[i].End - dataStart));
         }
@@ -287,12 +291,23 @@ public sealed class SarcFile
         w.U16(sfnt + 0x06, 0);
 
         for (int i = 0; i < sorted.Count; i++)
-            Encoding.UTF8.GetBytes(sorted[i].Name).CopyTo(output.AsSpan(names + nameOffsets[i]));
+            if (!sorted[i].Nameless) Encoding.UTF8.GetBytes(sorted[i].Name).CopyTo(output.AsSpan(names + nameOffsets[i]));
 
         for (int i = 0; i < sorted.Count; i++)
             sorted[i].Data.CopyTo(output.AsSpan(spans[i].Start));
 
         return output;
+    }
+
+    private uint EntryHash(SarcEntry entry)
+    {
+        if (!entry.Nameless) return Hash(entry.Name, HashKey);
+
+        if (entry.Name.Length == 10 && entry.Name.StartsWith("0x", StringComparison.Ordinal)
+            && uint.TryParse(entry.Name.AsSpan(2), System.Globalization.NumberStyles.AllowHexSpecifier, null, out uint hash))
+            return hash;
+
+        throw new InvalidOperationException($"Nameless SARC entry '{entry.Name}' must be named 0x followed by its 8-digit hash.");
     }
 
     private int MinimumAlignment => BigEndian ? 4 : DefaultAlignment;
@@ -343,7 +358,19 @@ public sealed class SarcFile
     public static uint Hash(string name, uint key = DefaultHashKey)
     {
         uint hash = 0;
-        foreach (char c in name) hash = hash * key + c;
+        foreach (char c in name)
+        {
+            if (c >= 0x80) return HashUtf8(name, key);
+            hash = hash * key + c;
+        }
+
+        return hash;
+    }
+
+    private static uint HashUtf8(string name, uint key)
+    {
+        uint hash = 0;
+        foreach (byte b in Encoding.UTF8.GetBytes(name)) hash = hash * key + b;
 
         return hash;
     }
