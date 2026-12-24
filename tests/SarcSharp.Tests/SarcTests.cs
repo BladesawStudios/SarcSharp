@@ -78,6 +78,41 @@ public class SarcTests
         Assert.Equal(bytes, back.Write());
     }
 
+    [Fact]
+    public void ALittleEndianArchiveWithFourByteAlignmentIsWrittenBackUnchanged()
+    {
+        SarcFile sarc = new() { MinimumAlignment = 4 };
+        sarc.Entries.Add(new SarcEntry("a.bin", Bytes(3, 1), 4));
+        sarc.Entries.Add(new SarcEntry("b.bin", Bytes(5, 2), 4));
+        byte[] bytes = sarc.Write();
+
+        SarcFile back = SarcFile.FromBinary(bytes);
+
+        Assert.False(back.BigEndian);
+        Assert.Equal(4, back.MinimumAlignment);
+        Assert.Equal(bytes, back.Write());
+    }
+
+    [Fact]
+    public void ABigEndianArchiveBecomesAFourByteAlignedLittleEndianOne()
+    {
+        SarcFile sarc = new() { BigEndian = true };
+        sarc.Entries.Add(new SarcEntry("a.bin", Bytes(3, 1), 4));
+        sarc.Entries.Add(new SarcEntry("b.bin", Bytes(5, 2), 4));
+        byte[] wiiu = sarc.Write();
+
+        SarcFile converted = SarcFile.FromBinary(wiiu);
+        converted.BigEndian = false;
+        converted.MinimumAlignment = 4;
+        byte[] little = converted.Write();
+
+        SarcFile back = SarcFile.FromBinary(little);
+        back.BigEndian = true;
+
+        Assert.Equal(wiiu.Length, little.Length);
+        Assert.Equal(wiiu, back.Write());
+    }
+
     // Runs over every .pack.zs in a Tears of the Kingdom romfs when TOTK_ROMFS points at one.
     [Fact]
     public void EveryPackInTheRomfsIsWrittenBackUnchanged()
