@@ -13,6 +13,8 @@ public sealed class SarcFile
 {
     public const int DefaultAlignment = 8;
 
+    private const int NarrowAlignment = 4;
+
     public const uint DefaultHashKey = 0x65;
 
     private const ushort Bom = 0xFEFF;
@@ -27,6 +29,23 @@ public sealed class SarcFile
     public uint HashKey { get; set; } = DefaultHashKey;
 
     public bool BigEndian { get; set; }
+
+    /// <summary>
+    /// The smallest alignment entry data is placed at. Unless set, 4 for big-endian archives and 8 for little-endian ones.
+    /// Reading a little-endian archive that places data below 8 (Breath of the Wild on Switch) sets it to 4.
+    /// Set it to 4 when turning a Wii U archive into a Switch one.
+    /// </summary>
+    public int MinimumAlignment
+    {
+        get => _minimumAlignment ?? (BigEndian ? NarrowAlignment : DefaultAlignment);
+        set
+        {
+            if (value < 1) throw new ArgumentOutOfRangeException(nameof(value));
+            _minimumAlignment = value;
+        }
+    }
+
+    private int? _minimumAlignment;
 
     private Dictionary<string, int>? _index;
 
@@ -148,6 +167,8 @@ public sealed class SarcFile
 
         SarcFile archive = new() { HashKey = hashKey, BigEndian = big };
 
+        bool narrow = dataOffset % DefaultAlignment != 0;
+
         for (int i = 0; i < count; i++)
         {
             int node = nodes + i * NodeSize;
@@ -159,6 +180,8 @@ public sealed class SarcFile
             if (start < 0 || end > data.Length || end < start)
                 throw new InvalidDataException($"SARC entry {i} runs outside the archive.");
 
+            narrow |= start % DefaultAlignment != 0;
+
             bool named = (attributes >> 24) != 0;
             string name = named
                 ? r.StringAt(names + (int)(attributes & 0xFFFFFF) * 4)
@@ -166,6 +189,8 @@ public sealed class SarcFile
 
             archive.Entries.Add(new SarcEntry(name, data[start..end].ToArray(), ObservedAlignment(start)) { Nameless = !named });
         }
+
+        if (narrow && !big) archive.MinimumAlignment = NarrowAlignment;
 
         return archive;
     }
@@ -309,8 +334,6 @@ public sealed class SarcFile
 
         throw new InvalidOperationException($"Nameless SARC entry '{entry.Name}' must be named 0x followed by its 8-digit hash.");
     }
-
-    private int MinimumAlignment => BigEndian ? 4 : DefaultAlignment;
 
     public int AlignmentFor(string name, ReadOnlySpan<byte> data)
     {

@@ -17,6 +17,9 @@ Each entry carries the alignment its data sits at (`SarcEntry.Alignment`). Readi
 writing places it there again, so an archive that is read and written without changes comes out as the same bytes.
 (Checked on every `.pack.zs` in the Tears of the Kingdom romfs.) New entries default to 8; give a texture 0x1000.
 
+Little-endian archives are padded to at least 8 bytes, except that one read with data below that (Breath of the Wild on
+Switch) keeps to 4. Set `MinimumAlignment = 4` when turning a Wii U archive into a Switch one.
+
 ## Build
 
 ```bash
